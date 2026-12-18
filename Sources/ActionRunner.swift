@@ -1,12 +1,30 @@
 import Cocoa
 
+/// What was pressed to start a gesture: a mouse button, or a key that a mouse button is set to send.
+enum TriggerSource: Equatable {
+    case button(Int)
+    case key(code: UInt16, flags: UInt64)   // flags as pressed, to type the key back unchanged
+
+    var id: String {
+        switch self {
+        case .button(let b): return String(b)
+        case .key(let code, let flags): return CustomTrigger.keyID(code, flags)
+        }
+    }
+    var isKey: Bool { if case .key = self { return true } else { return false } }
+}
+
 /// Executes a configured button action.
 enum ActionRunner {
-    static func run(_ action: ButtonAction, shortcut: KeyShortcut?, button: Int, at location: CGPoint) {
-        Log.debug("action \(action) button=\(button)")
+    static func run(_ action: ButtonAction, shortcut: KeyShortcut?, source: TriggerSource, at location: CGPoint) {
+        Log.debug("action \(action) trigger=\(source.id)")
         switch action {
         case .none: break
-        case .passThrough: click(button: button, at: location)
+        case .passThrough:
+            switch source {
+            case .button(let button): click(button: button, at: location)
+            case .key(let code, let flags): HotKeyPoster.postKey(code, flags: flags)
+            }
         case .middleClick: click(button: 2, at: location)
         case .back: HotKeyPoster.postKey(33, flags: CGEventFlags.maskCommand.rawValue)     // ⌘[
         case .forward: HotKeyPoster.postKey(30, flags: CGEventFlags.maskCommand.rawValue)  // ⌘]

@@ -177,6 +177,8 @@ struct GuideTab: View {
          "Buttons, scrolling and pointer options you leave alone work exactly as they did before."),
         ("computermouse", "Which button is which?",
          "Button 4 is usually the rear side button and Button 5 the front one. The middle button is pressing the scroll wheel."),
+        ("plus.circle", "Extra buttons, and buttons that type a key",
+         "In the Buttons tab, choose Custom and click Add, then press the button. This covers Button 9 and up, and buttons your mouse sends as a keyboard key."),
         ("timer", "Hold versus drag",
          "Hold means pressing and keeping still for about a third of a second. Start moving sooner and it becomes a drag instead."),
         ("rectangle.split.3x1", "Desktops, also called Spaces",
@@ -192,6 +194,8 @@ struct GuideTab: View {
          "Its Click is probably set to Nothing. In the Buttons tab, set it to Normal click (no change). Button 5 is often the Forward button."),
         ("A button does two things at once",
          "Another mouse app, such as Mac Mouse Fix or Logi Options+, is handling the same button. Turn that button off in the other app, or quit it."),
+        ("A button isn't in the Buttons tab, or setting it up changes nothing",
+         "Your mouse may send it as a keyboard key, or as a button past Button 8. Add it under Custom in the Buttons tab."),
         ("Switching Desktops does nothing",
          "You need at least two Desktops. Open Mission Control and click + at the top right to add one."),
         ("Zoom doesn't work in an app",
@@ -224,9 +228,9 @@ struct GuideTab: View {
             }
 
             Section {
-                ForEach(MouseButton.configurable.filter { store.config.button($0).isCaptured }, id: \.self) { b in
-                    summaryRow(icon: "computermouse", title: MouseButton.name(b),
-                               subtitle: MouseButton.location(b), lines: store.config.button(b).summaryLines)
+                ForEach(store.config.capturedTriggers, id: \.id) { t in
+                    summaryRow(icon: t.isKey ? "keyboard" : "computermouse", title: t.name,
+                               subtitle: t.location, lines: store.config.trigger(t.id).summaryLines)
                 }
                 summaryRow(icon: "arrow.up.and.down", title: "Scroll wheel", subtitle: nil, lines: scrollLines)
                 summaryRow(icon: "cursorarrow", title: "Pointer", subtitle: nil, lines: [pointerLine])
@@ -402,82 +406,164 @@ struct GeneralTab: View {
 
 struct ButtonsTab: View {
     @ObservedObject var store: SettingsStore
-    @State private var selected = MouseButton.button4
+    @StateObject private var recorder = TriggerRecorder()
+    @State private var tab = MouseButton.button4      // a standard button's number, or customTab
+    @State private var customID: String?              // the custom button or key being set up
 
+    private static let customTab = -1
     private enum Trigger { case click, doubleClick, hold }
-    private var cfg: ButtonConfig { store.config.button(selected) }
-    private var name: String { MouseButton.name(selected) }
+
+    private var onCustomTab: Bool { tab == Self.customTab }
+    private var custom: [CustomTrigger] { store.config.customTriggers }
+    private var customSelection: CustomTrigger? { custom.first { $0.id == customID } ?? custom.first }
+    /// Whose settings are showing. Nil on the Custom tab until something has been added.
+    private var selectedID: String? { onCustomTab ? customSelection?.id : String(tab) }
+    private var isKey: Bool { onCustomTab && customSelection?.isKey == true }
+    private var noun: String { isKey ? "key" : "button" }
+    private var cfg: ButtonConfig { selectedID.map { store.config.trigger($0) } ?? ButtonConfig() }
+    private var name: String { onCustomTab ? (customSelection?.name ?? "Custom") : MouseButton.name(tab) }
 
     var body: some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Pick a mouse button, then choose what it does.")
                     .font(.callout).foregroundStyle(.secondary)
-                Picker("Button", selection: $selected) {
-                    ForEach(MouseButton.configurable, id: \.self) { Text(MouseButton.name($0)).tag($0) }
+                Picker("Button", selection: $tab) {
+                    ForEach(MouseButton.configurable, id: \.self) { Text(MouseButton.shortName($0)).tag($0) }
+                    Text("Custom").tag(Self.customTab)
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .help("Choose which mouse button to set up.")
-                Hint(MouseButton.whereToFind(selected))
+                .help("Choose which mouse button to set up. Custom is for buttons that aren't listed.")
+                Hint(onCustomTab
+                     ? "Custom is for extra buttons (Button 9 and up) and for buttons your mouse sends as a keyboard key."
+                     : MouseButton.whereToFind(tab))
             }
             .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 2)
 
             Form {
-                Section {
-                    if cfg.isCaptured {
-                        Callout(kind: .info, title: "\(name) is customized",
-                                message: "MouseDragFix handles this button using the settings below.")
-                    } else {
-                        Callout(kind: .info, title: "\(name) works normally",
-                                message: "MouseDragFix isn't changing this button. Choose an action below to customize it.")
-                    }
-                    if cfg.click == .none {
-                        Callout(kind: .warning, title: "A plain click on \(name) does nothing",
-                                message: "Set Click to Normal click (no change) if you want the button to keep its usual job.")
-                    }
-                }
-
-                Section {
-                    actionRow("Click", .click, \.click, \.clickShortcut)
-                    actionRow("Double Click", .doubleClick, \.doubleClick, \.doubleClickShortcut)
-                    actionRow("Hold", .hold, \.hold, \.holdShortcut)
-                } header: {
-                    Text("Click")
-                } footer: {
-                    Hint("Hold means pressing and keeping still for about a third of a second. Setting a Double Click action makes single clicks wait that long too, to tell the two apart.")
-                }
-
-                Section {
-                    Picker(selection: bind(\.drag)) {
-                        ForEach(DragEffect.allCases) { Text($0.title).tag($0) }
-                    } label: {
-                        Titled("Hold and drag", cfg.drag.detail)
-                    }
-                    .help("What happens when you hold this button and move the mouse.")
-                    if cfg.hold != .none && cfg.drag != .off {
-                        Hint("This button also has a Hold action. Keep still to trigger Hold, or start moving right away to drag.")
-                    }
-                } header: {
-                    Text("Click and Drag")
-                } footer: {
-                    Hint("Press and hold the button, then move the mouse. Fine-tune how drags feel in the General tab.")
-                }
-
-                Section {
-                    Picker(selection: bind(\.scroll)) {
-                        ForEach(ScrollEffect.allCases) { Text($0.title).tag($0) }
-                    } label: {
-                        Titled("Hold and scroll", cfg.scroll.detail)
-                    }
-                    .help("What happens when you hold this button and turn the scroll wheel.")
-                } header: {
-                    Text("Click and Scroll")
-                } footer: {
-                    Hint("Press and hold the button, then turn the scroll wheel. Using the wheel this way won't also trigger the button's click.")
-                }
+                if onCustomTab { customSection }
+                if selectedID != nil { settingsSections }
             }
             .formStyle(.grouped)
+        }
+        .onChange(of: tab) { _, _ in recorder.stop() }
+        .onDisappear { recorder.stop() }
+    }
+
+    // MARK: Custom buttons and keys
+
+    @ViewBuilder
+    private var customSection: some View {
+        Section {
+            if recorder.isRecording {
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    Titled("Press the button on your mouse now",
+                           "Any extra mouse button works, and so does a button that sends a key. Esc cancels.")
+                    Spacer()
+                    Button("Cancel") { recorder.stop() }
+                }
+            } else {
+                if custom.isEmpty {
+                    Callout(kind: .tip, title: "Is your button not listed, or does it type a key?",
+                            message: "Many mice let you set a button to a keyboard key, in their own app or saved on the mouse. Add that button here and it can do everything the listed buttons can, including dragging to switch Desktops or open Mission Control.")
+                } else {
+                    Picker(selection: Binding(get: { customSelection?.id ?? "" }, set: { customID = $0 })) {
+                        ForEach(custom) { Text($0.name).tag($0.id) }
+                    } label: {
+                        Titled("Button or key", "Which of your custom buttons to set up below.")
+                    }
+                    .help("Choose which custom button or key to set up.")
+                }
+                HStack {
+                    Titled("Add a button or key", "Click Add, then press the button on your mouse.")
+                    Spacer()
+                    if let t = customSelection {
+                        Button("Remove \(t.name)") { store.config.removeCustomTrigger(t.id); customID = nil }
+                            .help("Removes \(t.name) and its settings. It goes back to working normally.")
+                    }
+                    Button("Add…") { addTrigger() }
+                        .help("Listens for the next mouse button or key you press.")
+                }
+            }
+            if let t = customSelection, t.isKey {
+                Callout(kind: .info, title: "\(t.display) on your keyboard does the same",
+                        message: "macOS doesn't say which device a key came from, so MouseDragFix treats \(t.display) the same from the mouse and the keyboard. Give the mouse button a key you never type, such as F13 to F19.")
+            }
+        } header: {
+            Text("Custom Buttons and Keys")
+        } footer: {
+            Hint("A key that is held together with ⌘, ⌥, ⌃ or ⇧ counts as its own key. Those four can't be added by themselves.")
+        }
+    }
+
+    private func addTrigger() {
+        recorder.start { result in
+            switch result {
+            case .standardButton(let b): tab = b   // it's one of the listed buttons: show that one
+            case .custom(let t):
+                store.config.addCustomTrigger(t)
+                customID = t.id
+            }
+        }
+    }
+
+    // MARK: What the selected button does
+
+    @ViewBuilder
+    private var settingsSections: some View {
+        Section {
+            if cfg.isCaptured {
+                Callout(kind: .info, title: "\(name) is customized",
+                        message: "MouseDragFix handles this \(noun) using the settings below.")
+            } else {
+                Callout(kind: .info, title: "\(name) works normally",
+                        message: "MouseDragFix isn't changing this \(noun). Choose an action below to customize it.")
+            }
+            if cfg.click == .none {
+                Callout(kind: .warning, title: "A plain \(isKey ? "press of" : "click on") \(name) does nothing",
+                        message: "Set Click to \(ButtonAction.passThrough.title(forKey: isKey)) if you want the \(noun) to keep its usual job.")
+            }
+        }
+
+        Section {
+            actionRow("Click", .click, \.click, \.clickShortcut)
+            actionRow("Double Click", .doubleClick, \.doubleClick, \.doubleClickShortcut)
+            actionRow("Hold", .hold, \.hold, \.holdShortcut)
+        } header: {
+            Text("Click")
+        } footer: {
+            Hint("Hold means pressing and keeping still for about a third of a second. Setting a Double Click action makes single clicks wait that long too, to tell the two apart.")
+        }
+
+        Section {
+            Picker(selection: bind(\.drag)) {
+                ForEach(DragEffect.allCases) { Text($0.title).tag($0) }
+            } label: {
+                Titled("Hold and drag", cfg.drag.detail)
+            }
+            .help("What happens when you hold this \(noun) and move the mouse.")
+            if cfg.hold != .none && cfg.drag != .off {
+                Hint("This \(noun) also has a Hold action. Keep still to trigger Hold, or start moving right away to drag.")
+            }
+        } header: {
+            Text("Click and Drag")
+        } footer: {
+            Hint("Press and hold the button, then move the mouse. Fine-tune how drags feel in the General tab.")
+        }
+
+        Section {
+            Picker(selection: bind(\.scroll)) {
+                ForEach(ScrollEffect.allCases) { Text($0.title).tag($0) }
+            } label: {
+                Titled("Hold and scroll", cfg.scroll.detail)
+            }
+            .help("What happens when you hold this \(noun) and turn the scroll wheel.")
+        } header: {
+            Text("Click and Scroll")
+        } footer: {
+            Hint("Press and hold the button, then turn the scroll wheel. Using the wheel this way won't also trigger the button's click.")
         }
     }
 
@@ -488,7 +574,7 @@ struct ButtonsTab: View {
         Picker(selection: bind(kp)) {
             ForEach(Array(ButtonAction.groups.enumerated()), id: \.offset) { i, group in
                 if i > 0 { Divider() }
-                ForEach(group) { Text($0.title).tag($0) }
+                ForEach(group) { Text($0.title(forKey: isKey)).tag($0) }
             }
         } label: {
             Titled(title, detail(for: action, trigger))
@@ -506,25 +592,28 @@ struct ButtonsTab: View {
     }
 
     private func detail(for action: ButtonAction, _ trigger: Trigger) -> String {
-        guard action == .none else { return action.detail }
+        guard action == .none else { return action.detail(forKey: isKey) }
         switch trigger {
-        case .click: return "Ignores the click completely. Apps never see it."
+        case .click: return action.detail(forKey: isKey)
         case .doubleClick: return "No special action. A double-click counts as two clicks."
-        case .hold: return "No special action when you hold the button."
+        case .hold: return "No special action when you hold the \(noun)."
         }
     }
 
     private func help(for trigger: Trigger) -> String {
         switch trigger {
-        case .click: return "What a quick press and release of this button does."
-        case .doubleClick: return "What two quick presses of this button do."
-        case .hold: return "What pressing this button and keeping still does."
+        case .click: return "What a quick press and release of this \(noun) does."
+        case .doubleClick: return "What two quick presses of this \(noun) do."
+        case .hold: return "What pressing this \(noun) and keeping still does."
         }
     }
 
     private func bind<T>(_ kp: WritableKeyPath<ButtonConfig, T>) -> Binding<T> {
-        Binding(get: { store.config.button(selected)[keyPath: kp] },
-                set: { v in var c = store.config.button(selected); c[keyPath: kp] = v; store.config.setButton(selected, c) })
+        Binding(get: { cfg[keyPath: kp] },
+                set: { v in
+                    guard let id = selectedID else { return }
+                    var c = store.config.trigger(id); c[keyPath: kp] = v; store.config.setTrigger(id, c)
+                })
     }
 }
 

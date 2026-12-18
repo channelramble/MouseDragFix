@@ -41,18 +41,7 @@ struct ShortcutRecorder: NSViewRepresentable {
         }
 
         static func display(event: NSEvent, mods: NSEvent.ModifierFlags) -> String {
-            var s = ""
-            if mods.contains(.control) { s += "⌃" }
-            if mods.contains(.option) { s += "⌥" }
-            if mods.contains(.shift) { s += "⇧" }
-            if mods.contains(.command) { s += "⌘" }
-            let names: [UInt16: String] = [
-                36: "↩", 48: "⇥", 49: "Space", 51: "⌫", 53: "⎋", 117: "⌦", 123: "←", 124: "→", 125: "↓", 126: "↑",
-                115: "↖", 119: "↘", 116: "⇞", 121: "⇟", 122: "F1", 120: "F2", 99: "F3", 118: "F4", 96: "F5", 97: "F6",
-                98: "F7", 100: "F8", 101: "F9", 109: "F10", 103: "F11", 111: "F12",
-            ]
-            s += names[event.keyCode] ?? (event.charactersIgnoringModifiers?.uppercased() ?? "?")
-            return s
+            KeyNames.display(keyCode: event.keyCode, characters: event.charactersIgnoringModifiers, mods: mods)
         }
 
         override func draw(_ dirtyRect: NSRect) {
@@ -67,5 +56,33 @@ struct ShortcutRecorder: NSViewRepresentable {
             let size = text.size(withAttributes: attrs)
             text.draw(at: NSPoint(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2), withAttributes: attrs)
         }
+    }
+}
+
+/// How a key press is written in Settings: modifier symbols, then the key.
+enum KeyNames {
+    private static let names: [UInt16: String] = [
+        36: "↩", 48: "⇥", 49: "Space", 51: "⌫", 53: "⎋", 117: "⌦", 123: "←", 124: "→", 125: "↓", 126: "↑",
+        115: "↖", 119: "↘", 116: "⇞", 121: "⇟", 114: "Help", 71: "Clear",
+        122: "F1", 120: "F2", 99: "F3", 118: "F4", 96: "F5", 97: "F6", 98: "F7", 100: "F8", 101: "F9",
+        109: "F10", 103: "F11", 111: "F12", 105: "F13", 107: "F14", 113: "F15", 106: "F16", 64: "F17",
+        79: "F18", 80: "F19", 90: "F20",
+        82: "Keypad 0", 83: "Keypad 1", 84: "Keypad 2", 85: "Keypad 3", 86: "Keypad 4", 87: "Keypad 5",
+        88: "Keypad 6", 89: "Keypad 7", 91: "Keypad 8", 92: "Keypad 9", 65: "Keypad .", 67: "Keypad *",
+        69: "Keypad +", 75: "Keypad /", 78: "Keypad -", 81: "Keypad =", 76: "Keypad ↩",
+    ]
+
+    static func display(keyCode: UInt16, characters: String?, mods: NSEvent.ModifierFlags) -> String {
+        var s = ""
+        if mods.contains(.control) { s += "⌃" }
+        if mods.contains(.option) { s += "⌥" }
+        if mods.contains(.shift) { s += "⇧" }
+        if mods.contains(.command) { s += "⌘" }
+        if let name = names[keyCode] { return s + name }
+        // Keys without a printable character (function keys macOS has no name for, and the like) report a
+        // private-use or control character, which would draw as an empty box.
+        if let c = characters?.uppercased(), let u = c.unicodeScalars.first,
+           u.value > 0x20, u.value != 0x7F, !(0xE000...0xF8FF).contains(u.value) { return s + c }
+        return s + "Key \(keyCode)"
     }
 }

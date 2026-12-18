@@ -57,8 +57,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         store.$config.map(\.enabled).removeDuplicates().sink { [weak self] on in if !on { self?.engine.cancelHold() } }.store(in: &cancellables)
         // The wheel only goes through MouseDragFix while smooth scrolling is on (or a click-and-scroll button is
         // held). @Published sends the new value before storing it, so the engine reads the config a turn later.
-        store.$config.map { $0.enabled && $0.scroll.enabled }.removeDuplicates().receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.engine.updateWheelTap() }.store(in: &cancellables)
+        // Key presses likewise only go through it while a custom key has actions set up.
+        store.$config.map { [$0.enabled && $0.scroll.enabled, $0.enabled && $0.hasCapturedKeyTriggers] }
+            .removeDuplicates().receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.engine.updateTaps() }.store(in: &cancellables)
         // Smooth scrolling is off while an app from the Scrolling tab's list is in front.
         NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didActivateApplicationNotification)
             .sink { [weak self] note in

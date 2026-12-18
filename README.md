@@ -20,7 +20,7 @@ working as before.
 
 ## Features
 
-**Buttons** (middle button and buttons 4–8, each configurable in Settings → Buttons)
+**Buttons** (middle button and buttons 4–8, plus any button you add under **Custom**, each configurable in Settings → Buttons)
 - Click, Double Click and Hold actions: Nothing, Normal click, Middle Click, Back, Forward,
   Mission Control, App Exposé, Show Desktop, Launchpad/Apps, Move left/right a Space, Look Up,
   Smart Zoom, Spotlight, Notification Center, App Switcher, or any recorded keyboard shortcut.
@@ -30,6 +30,10 @@ working as before.
   release, then coasts on its drag curve from the speed the content was already moving at).
 - Click and Scroll (hold the button, turn the wheel): Zoom, Rotate, Switch Spaces, Swift scroll,
   Precise scroll, Horizontal scroll, App Switcher.
+- **Custom buttons and keys**: under Settings → Buttons → **Custom**, click **Add…** and press the button.
+  This covers Button 9 and up, and buttons that your mouse's own software or onboard memory has set to
+  a keyboard key (F13, ⌃⌥K, …). They get everything above, including the drag gestures: hold the button
+  and move the mouse to switch Desktops or open Mission Control. See [Custom buttons and keys](#custom-buttons-and-keys).
 
 **Scrolling** (mouse wheels only; trackpads and Magic Mouse are never touched)
 - Mac Mouse Fix's scroll model: tick-speed based acceleration (Medium: 60 px per notch when slow,
@@ -58,12 +62,38 @@ for common problems. Every setting also explains itself underneath, and hovering
 Defaults mirror the common Mac Mouse Fix setup: Button 4 click = Back, Button 4 drag = Spaces & Mission
 Control, Button 4 + wheel = Switch Spaces, Button 5 drag = Scroll & Navigate, Button 5 + wheel = Zoom.
 
+## Custom buttons and keys
+
+Some mouse buttons never reach macOS as a mouse button. Gaming mice in particular let you bind a button
+to a keyboard key, in the vendor's app or saved in the mouse's onboard memory, and macOS then sees only
+that key. Others have more buttons than the eight listed in the Buttons tab.
+
+To set one up, open Settings → Buttons → **Custom**, click **Add…**, and press the button on the mouse.
+MouseDragFix records what arrives, either an extra mouse button or a key (with ⌘ ⌥ ⌃ ⇧ if the button
+sends them), and gives it the same Click, Double Click, Hold, Hold and drag, and Hold and scroll
+settings as every other button. Pressing one of the listed buttons while it listens just jumps to that button.
+
+Things to know about keys:
+
+- macOS doesn't say which device a key came from, so the same key on your keyboard triggers the same
+  actions. Bind the mouse button to a key you never type; F13 to F19 are ideal.
+- A key is left completely alone until you give it an action. Once it has one, **Normal key press**
+  types the key when you let go instead of when you press, and it doesn't repeat while held.
+- ⌘, ⌥, ⌃ and ⇧ can't be added by themselves, and neither can media keys (volume, brightness, play).
+- While a password field has the keyboard, macOS hides key presses from every app, so custom keys
+  act as plain keys there.
+
 ## How it works on macOS 27
 
 macOS 27's WindowServer rejects the field-encoded synthetic gesture events that drove Spaces before.
 Scroll events carry Mac Mouse Fix's field layout: point deltas hold the pixels and line deltas are
 pixels/10 run through a sub-pixelator, so most frames report zero lines. Letting CoreGraphics fill
 those in rounds every frame up to a whole line and makes line-driven apps scroll several times too far.
+
+A custom key runs through the same state machine as a button. Its press and release arrive as key
+events, and since no mouse button is down while it is held, the pointer movement that drives the drag
+arrives as plain mouse-moved events. Both are tapped on demand: keys only while some custom key has
+an action, pointer movement only while one is being held.
 
 MouseDragFix builds a real `IOHIDEvent` of type DockSwipe (motion, flavor, progress + exit velocity)
 and attaches it to a CGEvent with SkyLight's `SLEventSetIOHIDEvent`, which WindowServer still animates
@@ -86,6 +116,7 @@ Then grant **Accessibility** when prompted; the app starts listening automatical
 | Nothing happens at all | Check that MouseDragFix is on in System Settings › Privacy & Security › Accessibility. After an update, select it, remove it with **−**, open MouseDragFix again and allow it once more. |
 | A button stopped doing its usual job | Its Click is probably set to **Nothing**. In Settings › Buttons, set it to **Normal click (no change)**. Button 5 is often the Forward button. |
 | A button does two things at once | Another mouse app (Mac Mouse Fix, Logi Options+, …) handles the same button. Turn it off there, or quit that app. |
+| A button isn't in the Buttons tab, or setting it up changes nothing | Your mouse may send it as a keyboard key, or as a button past Button 8. Add it under **Custom** in Settings › Buttons. |
 | Switching Desktops does nothing | You need at least two Desktops. Open Mission Control and click **+** at the top right. |
 | Zoom doesn't work in an app | Zoom acts like a trackpad pinch, so it only works in apps that support pinch-to-zoom. |
 | Pages bounce at the end | That's the trackpad feel of **High** smoothness. Choose **Regular** in Settings › Scrolling. |
@@ -120,8 +151,9 @@ relaunches the helper without a launch notification).
 - **Games:** while a game runs full screen, macOS Game Mode runs every other app at background priority,
   MouseDragFix included. So that this never delays your input, left and right clicks don't wait for
   MouseDragFix at all, and the scroll wheel only goes through it while **Smooth scrolling for mouse wheels**
-  is on or you hold a button with a click-and-scroll effect. Buttons you've set up still go through it. To
-  keep the wheel out of the way in a game, add it under **Apps without smooth scrolling** in the Scrolling tab.
+  is on or you hold a button with a click-and-scroll effect. Buttons you've set up still go through it, and
+  so does the keyboard while a custom key has an action (never otherwise). To keep the wheel out of the way
+  in a game, add it under **Apps without smooth scrolling** in the Scrolling tab.
 
 ## Debugging
 

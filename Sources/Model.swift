@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import CoreGraphics
 
 // MARK: - Enumerations
 
@@ -50,6 +51,20 @@ enum ButtonAction: String, Codable, CaseIterable, Identifiable {
         case .notificationCenter: return "Opens Notification Center."
         case .appSwitcher: return "Shows the app switcher, like pressing ⌘⇥."
         case .keyboardShortcut: return "Presses a key combination you choose. Record it in the box below."
+        }
+    }
+
+    /// Wording for a custom key, where "Normal click" means typing the key as usual.
+    func title(forKey: Bool) -> String {
+        forKey && self == .passThrough ? "Normal key press (no change)" : title
+    }
+
+    func detail(forKey: Bool) -> String {
+        guard forKey else { return detail }
+        switch self {
+        case .none: return "Ignores the key press completely. Apps never see it."
+        case .passThrough: return "Types the key as usual, so it keeps its normal job. Once the key has other actions, it's typed when you let go and doesn't repeat while held."
+        default: return detail
         }
     }
 
@@ -185,6 +200,30 @@ struct KeyShortcut: Codable, Equatable {
     var display: String
 }
 
+/// A button the user added under Settings › Buttons › Custom: an extra mouse button (Button 9 and up), or
+/// a keyboard key that the mouse's own software or onboard memory presses for one of its buttons.
+/// Its actions are a `ButtonConfig` stored in `Config.buttons` under `id`.
+struct CustomTrigger: Codable, Equatable, Hashable, Identifiable {
+    var button: Int? = nil        // CG button number of an extra mouse button, or
+    var keyCode: UInt16? = nil    // virtual key code of the key the button sends
+    var modifiers: UInt64 = 0     // ⌘⌥⌃⇧ sent together with the key (CGEventFlags raw value)
+    var display: String           // "Button 9", "F13", "⌃⌥K"
+
+    /// The modifiers that tell one key trigger from another. Fn and the numeric-pad flag come with the key itself.
+    static let modifierMask: UInt64 = CGEventFlags.maskCommand.rawValue | CGEventFlags.maskAlternate.rawValue
+        | CGEventFlags.maskControl.rawValue | CGEventFlags.maskShift.rawValue
+
+    init(button: Int) { self.button = button; display = MouseButton.name(button) }
+    init(keyCode: UInt16, modifiers: UInt64, display: String) {
+        self.keyCode = keyCode; self.modifiers = modifiers & Self.modifierMask; self.display = display
+    }
+
+    static func keyID(_ keyCode: UInt16, _ modifiers: UInt64) -> String { "key\(keyCode).\(modifiers & modifierMask)" }
+    var id: String { keyCode.map { Self.keyID($0, modifiers) } ?? String(button ?? -1) }
+    var isKey: Bool { keyCode != nil }
+    var name: String { isKey ? "Key \(display)" : display }
+}
+
 struct ButtonConfig: Codable, Equatable {
     var click: ButtonAction = .passThrough
     var doubleClick: ButtonAction = .none
@@ -265,7 +304,8 @@ struct PointerConfig: Codable, Equatable {
 
 struct Config: Codable, Equatable {
     var enabled = true
-    var buttons: [String: ButtonConfig] = [:]   // key: CG button number ("2" = middle, "3" = button 4 …)
+    var buttons: [String: ButtonConfig] = [:]   // key: CG button number ("2" = middle, "3" = button 4 …) or a CustomTrigger id
+    var customTriggers: [CustomTrigger] = []     // extra buttons and keys added in the Buttons tab
     var freezePointerDuringDrag = false
     var spacesNaturalDirection = true
     var spacesDragScale = 1.0                    // 1.0 = Spaces follow the pointer exactly
@@ -279,6 +319,7 @@ struct Config: Codable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
         buttons = try c.decodeIfPresent([String: ButtonConfig].self, forKey: .buttons) ?? [:]
+        customTriggers = try c.decodeIfPresent([CustomTrigger].self, forKey: .customTriggers) ?? []
         freezePointerDuringDrag = try c.decodeIfPresent(Bool.self, forKey: .freezePointerDuringDrag) ?? false
         spacesNaturalDirection = try c.decodeIfPresent(Bool.self, forKey: .spacesNaturalDirection) ?? true
         spacesDragScale = min(2, max(0.5, try c.decodeIfPresent(Double.self, forKey: .spacesDragScale) ?? 1.0))
@@ -300,11 +341,45 @@ struct Config: Codable, Equatable {
 
     func button(_ n: Int) -> ButtonConfig { buttons[String(n)] ?? ButtonConfig() }
     mutating func setButton(_ n: Int, _ cfg: ButtonConfig) { buttons[String(n)] = cfg }
+
+    /// Settings by trigger id: a button number as a string, or a custom key's id.
+    func trigger(_ id: String) -> ButtonConfig { buttons[id] ?? ButtonConfig() }
+    mutating func setTrigger(_ id: String, _ cfg: ButtonConfig) { buttons[id] = cfg }
+
+    /// The settings of the custom key that this key press belongs to, if it has any actions set up.
+    func keyTrigger(code: UInt16, flags: UInt64) -> ButtonConfig? {
+        guard !customTriggers.isEmpty, let cfg = buttons[CustomTrigger.keyID(code, flags)], cfg.isCaptured,
+              customTriggers.contains(where: { $0.keyCode == code && $0.modifiers == flags & CustomTrigger.modifierMask })
+        else { return nil }
+        return cfg
+    }
+
+    /// True while some custom key has actions, which is the only time key presses go through MouseDragFix.
+    var hasCapturedKeyTriggers: Bool { customTriggers.contains { $0.isKey && trigger($0.id).isCaptured } }
+
+    mutating func addCustomTrigger(_ t: CustomTrigger) {
+        guard !customTriggers.contains(where: { $0.id == t.id }) else { return }
+        customTriggers.append(t)
+    }
+
+    mutating func removeCustomTrigger(_ id: String) {
+        customTriggers.removeAll { $0.id == id }
+        buttons[id] = nil
+    }
+
+    /// Every button and key that has actions set up, standard buttons first, for the Guide's summary.
+    var capturedTriggers: [(id: String, name: String, location: String?, isKey: Bool)] {
+        let standard = MouseButton.configurable.map { (id: String($0), name: MouseButton.name($0), location: MouseButton.location($0), isKey: false) }
+        let custom = customTriggers.map { (id: $0.id, name: $0.name, location: Optional($0.isKey ? "a key your mouse sends" : "extra mouse button"), isKey: $0.isKey) }
+        return (standard + custom).filter { trigger($0.id).isCaptured }
+    }
 }
 
 enum MouseButton {
     static let middle = 2, button4 = 3, button5 = 4
     static let configurable = [2, 3, 4, 5, 6, 7]
+    /// Short label for the button picker.
+    static func shortName(_ b: Int) -> String { b == 2 ? "Middle" : name(b) }
     static func name(_ b: Int) -> String {
         switch b {
         case 2: return "Middle Button"
